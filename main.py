@@ -25,7 +25,9 @@ def get_min_max_by_time(config):
         return min_s, max_s, "夜间满额模式"
     else:
         # 如果是白天运行（专门对应 15:00 的下午任务，或你白天手动触发），使用保底数据
-        return 8000, 11000, "下午保底模式"
+        # 下限由 8000 提到 8500：考核门槛是「每天超过 8000 步」，若随机到 8000 整就不算"超过"，
+        # 实测出现过 8071 / 8030 这种只高几十步的值，余量太薄，故抬高下限留出安全垫
+        return 8500, 11000, "下午保底模式"
 
 class MiMotionRunner:
     def __init__(self, _user, _passwd):
