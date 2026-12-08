@@ -116,10 +116,20 @@ jobs:
           python3 main.py
 
       - name: 持久化 Token
+        # 与 run.yml 同一套逻辑：rebase 后重试，失败只告警不判红，
+        # 避免把「今日已补跑成功」误标成 failure 而触发下一轮重复补跑
         if: steps.gate.outputs.need == '1'
         run: |
           git config --local user.name github-actions
           git config --local user.email github-actions@users.noreply.github.com
           git add .
           git commit -m "update token" || exit 0
-          git push origin master
+          for i in 1 2 3 4; do
+            git pull --rebase --autostash origin master >/dev/null 2>&1 || true
+            if git push origin master; then
+              echo "token 已回写（第 $i 次尝试）"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::warning::token 回写失败，本轮步数已上报成功，下一轮继续重试"

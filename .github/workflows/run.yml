@@ -34,10 +34,16 @@ jobs:
           python-version: "3.10"
 
       - name: 随机延迟运行
+        # 只有 GitHub 定时触发才需要随机延迟（规避风控/错峰）；
+        # 手动或看护补跑是救急，加延迟只会让落地时间更贴近零点，故立即执行
         run: |
-          delay=$((1 + RANDOM % 900))
-          echo "随机延迟 $delay 秒后开始..."
-          sleep $delay
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            delay=$((1 + RANDOM % 900))
+            echo "定时触发，随机延迟 $delay 秒后开始..."
+            sleep $delay
+          else
+            echo "补跑触发（${{ github.event_name }}），不延迟，立即执行"
+          fi
           
       - name: 执行同步
         env:
@@ -49,9 +55,22 @@ jobs:
           python3 main.py
 
       - name: 持久化 Token
+        # 2026-12-08：Zepp 已拦截密码登录，云端只剩 encrypted_tokens.data 里的会话接力，
+        # 这一步的回写就成了续命动作，不能长期失败。
+        # 另外它一旦报红，整个 run 结论变 failure，会被「调度看护」与本机巡检
+        # 误判为「今天这个时段还没跑成」而反复重触发（实测 12-08 已出现）。
+        # 因此：先 rebase 再推，最多重试 4 次；仍失败只告警、不判红（步数早已上报成功）。
         run: |
           git config --local user.name github-actions
           git config --local user.email github-actions@users.noreply.github.com
           git add .
           git commit -m "update token" || exit 0
-          git push origin master
+          for i in 1 2 3 4; do
+            git pull --rebase --autostash origin master >/dev/null 2>&1 || true
+            if git push origin master; then
+              echo "token 已回写（第 $i 次尝试）"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::warning::token 回写失败，本轮步数已上报成功，下一轮继续重试"
