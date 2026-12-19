@@ -1,16 +1,13 @@
 name: 调度看护
 
-# 调度保活标记：2026-12-08（与 run.yml 同步刷新 cron 注册）
-# 背景：GitHub 对定时任务（schedule）存在静默降权/延迟投递，run.yml 的 cron 常在深夜甚至次日才真正执行。
-# 本工作流不复用 run.yml 的 cron，而是自己每小时巡检一次：
-#   发现「今天这个时段」还没有成功跑过，就地补跑一次。
-# 好处：不依赖本地电脑开机联网，也不需要额外的 PAT。
+# 调度保活标记：2026-12-19 移除 GitHub 自身 schedule
+# 2026-12-19：移除本工作流的 schedule cron。此前它的「每小时 23 分」Cron 被 GitHub
+# 随机延迟投递，其中有几次正好落在 18:00-19:05 的空隙里（12-17 18:02），
+# guard 判定「晚上段成功=0 → need=1」就地补跑一次满额，紧接着 19:05 cron-job
+# 又刷一次，步数出现倒退（12-17 账号一 17800 → 12391）。
+# 现在定时全部由 cron-job.org 准点驱动（08:05-17:05 与 20:05-23:05 每小时触发本工作流），
+# 本工作流只保留 workflow_dispatch 入口。
 on:
-  schedule:
-    # 每小时巡检一次（北京时间每小时 23 分）。
-    # 原因：GitHub 对本仓库的 cron 有静默降权，实测 7 个时间点一天只投递约 1 次；
-    # 加密到 24 个点后，即使八成被吞掉，晚间仍有 4~5 次真正落地。
-    - cron: '23 * * * *'
   workflow_dispatch:
     inputs:
       force:
@@ -92,7 +89,11 @@ jobs:
               need = 1
               print("FORCE=true，跳过检查，强制补跑", file=sys.stderr)
           elif hour >= 9 and not pending:
-              if hour >= 18:
+              # 2026-12-19：18:00-19:09 是 cron-job 19:05 夜间满额落地前的间隙，
+              # 此时「晚上段成功=0」属正常，绝不抢跑，否则会和 19:05 重复刷 12000~18000
+              if hour == 18 or (hour == 19 and now.minute < 10):
+                  need = 0
+              elif hour >= 18:
                   need = 0 if evening else 1
               else:
                   need = 0 if morning else 1
